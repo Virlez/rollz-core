@@ -1,0 +1,10 @@
+export * from './constants.js';
+export * from './engine.js';
+export * from './limits.js';
+export * from './parser.js';
+export * from './random.js';
+export * from './roll-service.js';
+export * from './types.js';
+import type { RollMode, RollLimits, RollBatch } from './types.js';
+export type SourceBatch = {numbers:number[];source?:'crypto'|'randomorg'};
+export declare function executeRollWithSource(input:string, mode:Partial<RollMode>, limits:Partial<RollLimits>, providerFactory:(executionIndex:number)=>(count:number,sides:number)=>Promise<SourceBatch>):Promise<RollBatch>;

@@ -1,0 +1,11 @@
+{
+  "name": "@rollz/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "exports": {".":{"types":"./js/index.d.ts","browser":"./js/browser.mjs","node":"./js/node.mjs","default":"./js/browser.mjs"}},
+  "types": "./js/index.d.ts",
+  "files":["js/","pkg/","LICENSE","README.md"],
+  "scripts":{"build":"sh scripts/build-wasm.sh","test":"node tests/wasm-parity.mjs"}
+}
