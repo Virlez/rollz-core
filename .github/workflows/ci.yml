@@ -32,6 +32,7 @@ jobs:
           cargo fmt --all -- --check
           cargo test --locked
           cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
       - name: Build WebAssembly
         run: |
           cargo install --locked wasm-bindgen-cli --version 0.2.132
@@ -45,3 +46,10 @@ jobs:
           python tests/chromium.py
       - name: Discord compatibility
         run: sh scripts/check-discord-compat.sh
+      - name: Pack validated WebAssembly package
+        run: npm pack --pack-destination /tmp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rollz-core-wasm
+          path: /tmp/rollz-core-*.tgz
+          if-no-files-found: error

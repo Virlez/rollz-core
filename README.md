@@ -36,7 +36,7 @@ npm run build
 npm test
 ```
 
-The local package retains the `@rollz/core` name and bot-facing exports/types. Browser: import `js/browser.mjs` as an ES module served alongside `pkg/`. Node: import `js/node.mjs` or the conditional package export. Both initialize the same generated WebAssembly module and provide `executeRoll`, `evaluateTokens`, parsing, describing, validation and roll mode helpers. `executeRoll` attempts RANDOM.ORG with an eight-second timeout per draw and validates the response, using Web Crypto rejection sampling when unavailable; source provenance resets for each formula. Node 22+ is required for global Web Crypto and fetch. No npm publication is performed; `npm pack` after building can produce a local integration artifact. Do not copy the `.wasm` alone without its generated JS glue.
+The local package retains the `@rollz/core` name and bot-facing exports/types. Browser: import `js/browser.mjs` as an ES module served alongside `pkg/`. Node: import `js/node.mjs` or the conditional package export. Both initialize the same generated WebAssembly module and provide `executeRoll`, `evaluateTokens`, parsing, describing, validation and roll mode helpers. `executeRoll` attempts RANDOM.ORG with an eight-second timeout per draw and validates the response, using Web Crypto rejection sampling when unavailable; source provenance resets for each formula. Node 22+ is required for global Web Crypto and fetch. No npm publication is performed; `npm pack` after building can produce a local integration artifact. Do not copy the `.wasm` alone without its generated JS glue. CI uploads the validated package tarball as `rollz-core-wasm` (no registry publication). The archive includes the Rust source, lockfile and build script along with the GPL license and compiled module.
 
 ```js
 import { executeRoll } from './js/browser.mjs';
@@ -52,6 +52,7 @@ console.log(result.executions);
 cargo fmt --all -- --check
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
+cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
 npm run build && npm test
 python -m pip install playwright==1.62.0
 python -m playwright install chromium
