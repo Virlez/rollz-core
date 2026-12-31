@@ -1,6 +1,10 @@
 //! Rollz tabletop engine, shared by native and WebAssembly consumers.
 mod engine;
 mod parser;
+#[cfg(all(feature = "random-org", not(target_arch = "wasm32")))]
+mod random_org;
+#[cfg(all(feature = "random-org", not(target_arch = "wasm32")))]
+pub use random_org::{RandomOrgClient, RandomPolicy};
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
