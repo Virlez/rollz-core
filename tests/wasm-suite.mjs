@@ -20,5 +20,20 @@ export async function runParity(core,fixtures){
     equal(batch.executions[0].result.randomSource,'crypto','fallback');
     if(batch.executions[0].result.tokenResults[0].finalRolls.some(v=>!Number.isInteger(v)||v<1||v>6))throw Error('bad crypto sample');
   }finally{globalThis.fetch=old;}
+  // Verify the REST contract and that a malformed successful response falls back.
+  const originalFetch=globalThis.fetch; const requests=[];
+  globalThis.fetch=async (url,options)=>{
+    const parsed=new URL(url); requests.push([parsed.searchParams.get('num'),parsed.searchParams.get('min'),parsed.searchParams.get('max')]);
+    if(parsed.origin!=='https://www.random.org'||parsed.pathname!=='/integers/'||parsed.searchParams.get('rnd')!=='new'||!options.signal)throw Error('wrong RANDOM.ORG request');
+    // d4 and d8 succeed; out-of-range d6 must use crypto.
+    return new Response(parsed.searchParams.get('max')==='6'?'7\n':'2\n',{status:200});
+  };
+  try{
+    const result=await core.executeRoll('1d6+1d4;1d8');
+    equal(requests,[['1','1','4'],['1','1','6'],['1','1','8']],'RANDOM.ORG call dimensions');
+    equal(result.executions.map(x=>x.result.randomSource),['crypto','randomorg'],'fallback provenance resets per formula');
+    const die=result.executions[0].result.tokenResults[0].finalRolls[0];
+    if(!Number.isInteger(die)||die<1||die>6)throw Error('out-of-range RNG fallback');
+  }finally{globalThis.fetch=originalFetch;}
   return fixtures.length;
 }
