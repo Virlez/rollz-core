@@ -32,6 +32,8 @@ jobs:
           cargo fmt --all -- --check
           cargo test --locked
           cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked --features random-org
+          cargo clippy --locked --all-targets --features random-org -- -D warnings
           cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
       - name: Build WebAssembly
         run: |

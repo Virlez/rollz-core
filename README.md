@@ -13,7 +13,7 @@ Default batch limits from the bot: 20 repeats, 10 formulas, 100 dice per formula
 Add to a consumer's `Cargo.toml` from a reviewed commit or tag:
 
 ```toml
-rollz-core = { git = "https://github.com/Virlez/rollz-core.git", rev = "<reviewed commit>" }
+rollz-core = { git = "https://github.com/Virlez/rollz-core.git", rev = "<reviewed commit>", features = ["random-org"] }
 ```
 
 ```rust
@@ -23,7 +23,27 @@ let batch = execute_crypto("2d6R1>=4+2", RollMode::default(), &RollLimits::defau
 println!("{}", batch.executions[0].result.total);
 ```
 
-`execute_crypto` uses OS-backed rejection sampling and sets `randomSource: "crypto"`. `execute_roll_with_source` takes an async `(execution_index, count, sides) -> Result<DrawBatch>` for native providers such as RANDOM.ORG or crypto; their network/timeout/quota policy is kept with the caller. A formula with any fallback draw is marked `crypto`; there is no provider claim when using the deterministic `execute_roll` API without source metadata. `evaluate_tokens`, `parse_formula`, `parse_roll_request`, `prepare_roll`, and `describe_formula` are available independently. No HTTP client or UI dependency is required by the Rust engine.
+`execute_crypto` uses OS-backed cryptographic randomness and labels the result `randomSource: "crypto"` (not certified physical true randomness). `execute_roll_with_source` takes an async `(execution_index, count, sides) -> Result<DrawBatch>` for custom native providers. A formula with any fallback draw is marked `crypto`; deterministic `execute_roll` has no source claim. `evaluate_tokens`, `parse_formula`, `parse_roll_request`, `prepare_roll`, and `describe_formula` are available independently. No HTTP client or UI dependency is required by the default offline Rust engine.
+
+### Native RANDOM.ORG (optional feature)
+
+Enable `random-org` to use the native HTTPS provider directly, with Tokio as the async runtime. Create one client per application and reuse it across rolls.
+
+```rust
+use rollz_core::{RandomOrgClient, RandomPolicy, RollLimits, RollMode};
+// Set this to an operator-approved, public support contact for the application.
+let contact = std::env::var("ROLLZ_RANDOM_ORG_CONTACT")?;
+let source = RandomOrgClient::new(&contact)?;
+let result = source.roll("2d6+3", RollMode::default(), &RollLimits::default(),
+    RandomPolicy::TrueRandomOnly).await?;
+println!("{:?}", result.executions[0].result.random_source);
+```
+
+- `PreferRandomOrg` (the default policy when explicitly using `RandomPolicy::default()`): try RANDOM.ORG, then OS crypto if unavailable; mark any fallback as `crypto`.
+- `TrueRandomOnly`: propagate a provider failure, never return a cryptographic substitute. A successful formula is labelled `randomorg`.
+- The client uses the [RANDOM.ORG HTTP integer and quota interfaces](https://www.random.org/clients/http/api/), validates every returned number and checks quota before drawing, caches the estimate for up to 15 minutes, serializes requests, and backs off for 10 minutes after failure/negative quota. Each HTTP request permits up to two minutes, as requested by the [automated client guidelines](https://www.random.org/clients/). The configured operator contact is sent in the User-Agent field; never use an unapproved personal email. The free quota is shared by originating IP, not per character or Discord community. For large-scale hosting, budget/monitor it centrally; no paid API key or service is required by this port.
+
+The PWA/Node adapter retains its existing eight-second fallback behavior for compatibility; the native provider's backoff and quota protections are deliberately stricter for shared servers. Native transport tests use a local HTTP server, never the public generator.
 
 ## Browser and Node
 
@@ -52,6 +72,8 @@ console.log(result.executions);
 cargo fmt --all -- --check
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --features random-org
+cargo clippy --locked --all-targets --features random-org -- -D warnings
 cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
 npm run build && npm test
 python -m pip install playwright==1.62.0
@@ -67,5 +89,5 @@ The Chromium suite loads the real browser WASM adapter, comparing full results a
 ## Scope and next integration steps
 
 - Core only: the PWA's UI, favorites, client history, localization, and Discord publishing stay owned by the consumers.
-- Native RANDOM.ORG transport is injected by Nexus (not bundled); JS implements the existing online/fallback policy.
+- Native RANDOM.ORG transport is available via an optional feature; JS implements the existing online/fallback policy. Consumers still choose the provider policy.
 - The original PWA, Discord deployment, and Nexus application are untouched. Integrate with each in its own reviewed PR and run its UI/API regressions before release.
