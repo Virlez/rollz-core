@@ -39,14 +39,14 @@ export function analyzeFormulas(formulas){ const firstTokens=formulas[0]?.tokens
   return {firstTokens,diceTokens,totalDiceCount:diceTokens.reduce((sum,t)=>sum+Math.abs(t.count),0),hasModifiers:firstTokens.some(t=>t.type==='modifier'),hasInlineAdvanced:all.some(ad),hasInlineThreshold:all.some(th),hasInlineReroll:all.some(rr),firstHasInlineAdvanced:diceTokens.some(ad),firstHasInlineThreshold:diceTokens.some(th)};
 }
 export function createCore(wasm){
-  const parseFormula=input=>{try{return wasm.parse_tokens(input);}catch{return[];}};
+  const parseFormula=input=>{if(typeof input!=='string')return [];try{return wasm.parse_tokens(input);}catch{return[];}};
   const parseRollRequest=input=>{try{return typeof input==='string'?wasm.parse_request(input):null;}catch{return null;}};
   const parseFormulaInput=input=>{if(typeof input!=='string')return[];const list=input.split(';').map(x=>({formula:x.trim(),tokens:parseFormula(x)}));return list.every(x=>x.tokens.length)?list:[];};
   const describeFormula=tokens=>wasm.describe_tokens(tokens);
   const describeFormulaInput=formulas=>formulas.map(e=>describeFormula(e.tokens)).join('  ;  ');
   const describeRollRequest=request=>`${request.repeatCount>1?`${request.repeatCount}x `:''}${describeFormulaInput(request.formulas)}`;
-  const checked=(input,mode,limits)=>{try{return wasm.validate_roll(input,normalizeRollMode(mode),resolveLimits(limits));}catch(e){throw new RollValidationError(String(e));}};
-  const parseAndValidateRollRequest=(input,limits={})=>{if(typeof input!=='string'||!input.trim())throw new RollValidationError('Formula is required.');return checked(input,{},limits);};
+  const checked=(input,mode,limits)=>{if(typeof input!=='string'||!input.trim())throw new RollValidationError('Formula is required.');try{return wasm.validate_roll(input,normalizeRollMode(mode),resolveLimits(limits));}catch(e){throw new RollValidationError(String(e));}};
+  const parseAndValidateRollRequest=(input,limits={})=>checked(input,{},limits);
   const validateRollRequest=(request,limits={})=>{try{return wasm.validate_parsed(request,resolveLimits(limits));}catch(e){throw new RollValidationError(String(e));}};
   const evaluateTokens=async(tokens,opts)=>{
     if(typeof opts?.drawNumbers!=='function')throw new TypeError('evaluateTokens requires a drawNumbers option');

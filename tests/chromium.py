@@ -7,7 +7,8 @@ root = Path(__file__).resolve().parents[1]
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or None, args=['--no-sandbox'])
     page = browser.new_page()
-    page.on('pageerror', lambda error: print('Page error:', error))
+    page.on('pageerror', lambda error: print('Page error:', error, flush=True))
+    page.on('console', lambda message: print('Console:', message.text, flush=True))
     def respond(route):
         from urllib.parse import urlsplit
         name = urlsplit(route.request.url).path.lstrip('/')
