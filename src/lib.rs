@@ -269,6 +269,6 @@ mod crypto_tests {
         let err =
             crypto_draw_with(1, 6, || Err(RollError("entropy unavailable".into()))).unwrap_err();
         assert_eq!(err.to_string(), "entropy unavailable");
-        assert_eq!(crypto_draw_with(10_001, 1, || Ok(0)).unwrap().len(), 10_001);
+        assert_eq!(sampled(10_001, 1, vec![0; 10_001]).unwrap().len(), 10_001);
     }
 }
