@@ -204,6 +204,21 @@ pub async fn execute_crypto(input: &str, mode: RollMode, limits: &RollLimits) ->
 /// performs rolling locally; callers may supply RANDOM.ORG or any validated source instead.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn crypto_draw(count: u32, sides: u32) -> Result<Vec<u32>> {
+    crypto_draw_with(count, sides, || {
+        let mut bytes = [0u8; 4];
+        getrandom::fill(&mut bytes).map_err(|e| RollError(e.to_string()))?;
+        Ok(u32::from_ne_bytes(bytes))
+    })
+}
+
+// A deterministic entropy seam makes rejection boundaries testable without relying
+// on astronomically unlikely samples from the OS. The public API still uses getrandom.
+#[cfg(not(target_arch = "wasm32"))]
+fn crypto_draw_with(
+    count: u32,
+    sides: u32,
+    mut next: impl FnMut() -> Result<u32>,
+) -> Result<Vec<u32>> {
     if !(1..=10_001).contains(&count) || sides == 0 {
         return Err(RollError("Invalid draw dimensions".into()));
     }
@@ -211,12 +226,49 @@ pub fn crypto_draw(count: u32, sides: u32) -> Result<Vec<u32>> {
     let limit = range / u64::from(sides) * u64::from(sides);
     let mut result = Vec::with_capacity(count as usize);
     while result.len() < count as usize {
-        let mut bytes = [0u8; 4];
-        getrandom::fill(&mut bytes).map_err(|e| RollError(e.to_string()))?;
-        let v = u64::from(u32::from_ne_bytes(bytes));
+        let v = u64::from(next()?);
         if v < limit {
             result.push((v % u64::from(sides) + 1) as u32);
         }
     }
     Ok(result)
+}
+
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod crypto_tests {
+    use super::*;
+    fn sampled(count: u32, sides: u32, words: Vec<u32>) -> Result<Vec<u32>> {
+        let mut words = words.into_iter();
+        crypto_draw_with(count, sides, || {
+            words
+                .next()
+                .ok_or_else(|| RollError("test entropy exhausted".into()))
+        })
+    }
+    #[test]
+    fn rejects_the_exact_upper_boundary_and_preserves_uniform_mapping() {
+        // Largest multiple of 6 in the 32-bit space is 4294967292; values at
+        // that boundary and above must be discarded, not reduced modulo 6.
+        assert_eq!(
+            sampled(3, 6, vec![4_294_967_292, 4_294_967_295, 0, 5, 6]).unwrap(),
+            vec![1, 6, 1]
+        );
+        assert_eq!(sampled(2, 2, vec![u32::MAX, 0]).unwrap(), vec![2, 1]);
+        assert_eq!(
+            sampled(1, u32::MAX, vec![u32::MAX, u32::MAX - 1]).unwrap(),
+            vec![u32::MAX]
+        );
+        assert_eq!(sampled(1, 1, vec![u32::MAX]).unwrap(), vec![1]);
+    }
+    #[test]
+    fn rejects_invalid_dimensions_without_entropy_and_propagates_provider_error() {
+        for (c, s) in [(0, 6), (10_002, 6), (1, 0)] {
+            assert!(crypto_draw_with(c, s, || panic!("must never draw")).is_err());
+        }
+        let err =
+            crypto_draw_with(1, 6, || Err(RollError("entropy unavailable".into()))).unwrap_err();
+        assert_eq!(err.to_string(), "entropy unavailable");
+        assert_eq!(crypto_draw_with(10_001, 1, || Ok(0)).unwrap().len(), 10_001);
+    }
 }
