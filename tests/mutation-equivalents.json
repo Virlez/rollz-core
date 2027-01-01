@@ -1,0 +1,9 @@
+{
+  "native": {
+    "src/engine.rs:7:14: replace < with <= in signed": "Equivalent on all reachable inputs: the signed subtotal helper is private and is called only with dice counts; validate_tokens rejects count == 0 before evaluation. The boundary test covers the rejected zero count. No production mutation is skipped."
+  },
+  "js": {},
+  "browser": {},
+  "wasm": {},
+  "entrypoints": {}
+}

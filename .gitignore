@@ -8,3 +8,5 @@
 /mutation-reports/
 /.stryker-tmp/
 /mutants.out/
+
+__pycache__/

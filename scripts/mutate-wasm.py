@@ -30,6 +30,7 @@ def main():
     if code!=0: raise SystemExit(raw)
     mutants=json.loads(raw);(output/'mutants.json').write_text(json.dumps(mutants,indent=2))
     print(f'{len(mutants)} WASM-only candidates',flush=True)
+    if not mutants:raise SystemExit('No WASM mutants generated; inspect source discovery')
     if args.list_only:return
     outcomes=[]
     with tempfile.TemporaryDirectory(prefix='rollz-wasm-mutations-') as tmp:
