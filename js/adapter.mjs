@@ -15,7 +15,7 @@ export function resolveLimits(overrides = {}) {
 }
 function validNumbers(numbers,count,min,max){return Array.isArray(numbers)&&numbers.length===count&&numbers.every(n=>Number.isSafeInteger(n)&&n>=min&&n<=max);}
 export async function fetchFromRandomOrg(count,min,max){
-  if(!Number.isSafeInteger(count)||count<1||count>10001||!Number.isSafeInteger(min)||!Number.isSafeInteger(max)||min<1||max<min||max>0xffffffff)throw new Error('Invalid draw dimensions');
+  if(!Number.isSafeInteger(count)||count<1||count>10000||!Number.isSafeInteger(min)||!Number.isSafeInteger(max)||min<1||max<min||max>1_000_000_000)throw new Error('Invalid draw dimensions');
   const url=new URL(RANDOM_ORG);
   for(const [k,v] of Object.entries({num:count,min,max,col:1,base:10,format:'plain',rnd:'new'}))url.searchParams.set(k,String(v));
   const res=await fetch(url.toString(),{signal:AbortSignal.timeout(8000)});

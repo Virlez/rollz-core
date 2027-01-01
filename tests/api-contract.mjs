@@ -16,6 +16,8 @@ export async function runApiContract(core,raw){
   const parsed=core.parseFormulaInput(' 1d6 + 2 ; -1d4R1 ');equal(parsed,[{formula:'1d6 + 2',tokens:core.parseFormula('1d6 + 2')},{formula:'-1d4R1',tokens:core.parseFormula('-1d4R1')}],'formula input');
   equal(core.parseRollRequest('2x 1d6 + 2 ; -1d4R1'),{repeatCount:2,formulas:parsed},'request parsing');
   for(const f of [null,7,'bad'])equal(core.parseRollRequest(f),null,'invalid request');
+  let abiCalls=0;const guarded=core.createCore({parse_tokens:()=>{abiCalls++;return [];},parse_request:()=>{abiCalls++;return null;}});
+  equal(guarded.parseFormula(7),[],'non-text parse must not cross WASM ABI');equal(guarded.parseRollRequest(null),null,'non-text request must not cross WASM ABI');equal(abiCalls,0,'no ABI calls for invalid runtime type');
   equal(core.describeFormula(core.parseFormula('+1d6+2-3-2d4')),'1d6  + 2  − 3  − 2d4','describe');
   equal(core.describeFormula(core.parseFormula('+2+1d6')),'+ 2  + 1d6','first modifier');
   equal(core.describeFormula(core.parseFormula('-2+d6')),'− 2  + d6','negative modifier');
@@ -24,6 +26,8 @@ export async function runApiContract(core,raw){
   equal(core.describeRollRequest({repeatCount:1,formulas:parsed}),'1d6  + 2  ;  − 1d4R1','describe no repeat');
   const first=core.parseFormulaInput('2d6-1d4+3;1d8R2>=5');
   equal(core.analyzeFormulas(first),{firstTokens:first[0].tokens,diceTokens:first[0].tokens.slice(0,2),totalDiceCount:3,hasModifiers:true,hasInlineAdvanced:true,hasInlineThreshold:true,hasInlineReroll:true,firstHasInlineAdvanced:false,firstHasInlineThreshold:false},'analysis split');
+  const malformedModifier={type:'modifier',value:1,raw:'+1',successThreshold:3,rerollAtOrBelow:2};
+  const malformed=core.analyzeFormulas([{formula:'+1',tokens:[malformedModifier]}]);check(!malformed.hasInlineAdvanced&&!malformed.hasInlineReroll&&!malformed.hasInlineThreshold,'modifier cannot carry inline dice flags');
   equal(core.analyzeFormulas([]),{firstTokens:[],diceTokens:[],totalDiceCount:0,hasModifiers:false,hasInlineAdvanced:false,hasInlineThreshold:false,hasInlineReroll:false,firstHasInlineAdvanced:false,firstHasInlineThreshold:false},'analysis empty');
   for(const [formula,a,t,r] of [['1d6',false,false,false],['1d6R1',true,false,true],['1d6>=4',true,true,false],['1d6R1>=4',true,true,true]]){
     const fs=core.parseFormulaInput(formula);equal(core.analyzeFormulas(fs),{firstTokens:fs[0].tokens,diceTokens:fs[0].tokens,totalDiceCount:1,hasModifiers:false,hasInlineAdvanced:a,hasInlineThreshold:t,hasInlineReroll:r,firstHasInlineAdvanced:a,firstHasInlineThreshold:t},'analysis flags');
@@ -35,9 +39,12 @@ export async function runApiContract(core,raw){
   const result=await core.evaluateTokens(core.parseFormula('1d6+3'),{drawNumbers:(c,s)=>{equal([c,s],[1,6],'draw count');return [4];}});
   equal(result.total,7,'direct evaluate');
   equal((await core.evaluateTokens(core.parseFormula('1d6'),{drawNumbers:async()=>[4],advantageMode:'invalid'})).advantageMode,'none','direct evaluate mode');
-  await rejects(()=>core.evaluateTokens(core.parseFormula('1d6'),{}),/requires a drawNumbers/,'missing RNG');
+  for(const options of [{},null,undefined])await rejects(()=>core.evaluateTokens(core.parseFormula('1d6'),options),/requires a drawNumbers/,'missing RNG');
   await rejects(()=>core.evaluateTokens(core.parseFormula('1d6'),{drawNumbers:async()=>{throw Error('entropy unavailable');}}),/entropy unavailable/,'provider error');
   for(const f of [()=>async()=>null,()=>async()=>({numbers:[]}),()=>async()=>({numbers:[2],source:'unknown'})])await rejects(()=>core.executeRollWithSource('1d6',{}, {},f),/invalid dice|Unknown source/,'provider validation');
+  let factories=0,callsForFormula=0;const mixed=await core.executeRollWithSource('1d6R1;1d4',{}, {},index=>{factories++;return async()=>({numbers:index===0?[++callsForFormula===1?1:4]:[3],source:index===0&&callsForFormula===1?'crypto':'randomorg'});});
+  equal(factories,2,'one source factory per execution');equal(mixed.executions.map(e=>e.result.randomSource),['crypto','randomorg'],'crypto provenance persists inside a formula');
+  const unlabeled=await core.executeRollWithSource('1d6',{}, {},()=>async()=>({numbers:[2]}));check(!Object.hasOwn(unlabeled.executions[0].result,'randomSource'),'unlabelled provider must not claim a source property');
   // Direct Rust WASM ABI, bypass the adapter's redundant validation deliberately.
   const token=raw.parse_tokens('1d6+3');equal(token,core.parseFormula('1d6+3'),'raw parser');
   equal(raw.parse_request('2x1d6'),core.parseRollRequest('2x1d6'),'raw request');
@@ -52,18 +59,27 @@ export async function runApiContract(core,raw){
   // Deterministic OS/Web Crypto word queue exposes rejection-sampling boundary.
   const crypto=globalThis.crypto;const original=crypto.getRandomValues;
   try{
-    let cursor=0;let words=[4294967292,4294967295,0,5,6,0,0,0];
-    Object.defineProperty(crypto,'getRandomValues',{configurable:true,value:array=>{if(cursor>=words.length)throw Error('entropy exhausted');for(let i=0;i<array.length;i++)array[i]=words[cursor++]??0;return array;}});
-    equal(core.getCryptoRandomNumbers(3,6),[1,6,1],'rejection sampling');
+    let cursor=0;let sizes=[];let words=[4294967292,4294967295,0,5,6,0,0,0];
+    Object.defineProperty(crypto,'getRandomValues',{configurable:true,value:array=>{sizes.push(array.length);if(cursor>=words.length)throw Error('entropy exhausted');for(let i=0;i<array.length;i++)array[i]=words[cursor++]??0;return array;}});
+    equal(core.getCryptoRandomNumbers(3,6),[1,6,1],'rejection sampling');equal(sizes,[8],'minimum crypto batch size');
+    cursor=0;sizes=[];words=[...Array(8).fill(4294967295),...Array(12).fill(0),...Array(8).fill(1)];equal(core.getCryptoRandomNumbers(20,6),[...Array(12).fill(1),...Array(8).fill(2)],'multi-batch rejection');equal(sizes,[20,8],'request only missing crypto words');
+    cursor=0;sizes=[];words=Array(10001).fill(0);equal(core.getCryptoRandomNumbers(10001,1).length,10001,'inclusive crypto count');
+    cursor=0;sizes=[];words=[0,0,0,0,0,0,0,0];equal(core.getCryptoRandomNumbers(1,0xffffffff),[1],'inclusive crypto sides');
     cursor=0;words=[4294967295,0,0,0,0,0,0,0];equal(core.getCryptoRandomNumbers(2,2),[2,1],'full 32-bit space');
     for(const [count,sides] of [[0,6],[-1,6],[1.5,6],[10002,6],[1,0],[1,-1],[1,0x100000000],[1,2.5]])await rejects(()=>core.getCryptoRandomNumbers(count,sides),/Invalid draw dimensions/,'invalid crypto dims');
   }finally{Object.defineProperty(crypto,'getRandomValues',{configurable:true,value:original});}
+  const cryptoDescriptor=Object.getOwnPropertyDescriptor(globalThis,'crypto');
+  try{Object.defineProperty(globalThis,'crypto',{configurable:true,value:undefined});await rejects(()=>core.getCryptoRandomNumbers(1,6),/Web Crypto is unavailable/,'missing platform crypto');}
+  finally{if(cryptoDescriptor)Object.defineProperty(globalThis,'crypto',cryptoDescriptor);else delete globalThis.crypto;}
   const fetch=globalThis.fetch;
   try{
-    let calls=0;globalThis.fetch=async (url,options)=>{calls++;const u=new URL(url);equal(u.pathname,'/integers/','integer endpoint');equal(Object.fromEntries(u.searchParams),{num:'2',min:'1',max:'6',col:'1',base:'10',format:'plain',rnd:'new'},'HTTP params');check(options.signal instanceof AbortSignal,'timeout signal');return new Response('3\n5\n');};
+    let calls=0;globalThis.fetch=async (url,options)=>{calls++;const u=new URL(url);equal(u.pathname,'/integers/','integer endpoint');equal(Object.fromEntries(u.searchParams),{num:'2',min:'1',max:'6',col:'1',base:'10',format:'plain',rnd:'new'},'HTTP params');check(options.signal instanceof AbortSignal,'timeout signal');return new Response('3 \t\n  5\n');};
     equal(await core.fetchFromRandomOrg(2,1,6),[3,5],'HTTP success');equal(calls,1,'calls');
     for(const dims of [[0,1,6],[10002,1,6],[1,0,6],[1,7,6],[1,1,4294967296],[1.5,1,6],[1,1,6.1]])await rejects(()=>core.fetchFromRandomOrg(...dims),/Invalid draw dimensions/,'HTTP dimensions');
     equal(calls,1,'invalid dims do not call HTTP');
+    globalThis.fetch=async()=>new Response('1\n'.repeat(10000));equal((await core.fetchFromRandomOrg(10000,1,1_000_000_000)).length,10000,'inclusive provider limits');
+    globalThis.fetch=async()=>new Response('6');equal(await core.fetchFromRandomOrg(1,6,6),[6],'same minimum and maximum');
+    for(const dims of [[10001,1,6],[1,1,1_000_000_001]])await rejects(()=>core.fetchFromRandomOrg(...dims),/Invalid draw dimensions/,'RANDOM.ORG documented upper limits');
     for(const text of ['3\n','1\n2\n3','0\n3','7\n3','3.5\n3','x\n3']){globalThis.fetch=async()=>new Response(text);await rejects(()=>core.fetchFromRandomOrg(2,1,6),/Unexpected response/,'HTTP malformed');}
     globalThis.fetch=async()=>new Response('error',{status:503});await rejects(()=>core.fetchFromRandomOrg(2,1,6),/503/,'HTTP error');
     const source=core.createRandomNumberSource();equal(source.getSource(),'randomorg','initial source');const nums=await source.getRandomNumbers(2,6);check(nums.length===2&&nums.every(x=>x>=1&&x<=6),'fallback range');equal(source.getSource(),'crypto','fallback source');
