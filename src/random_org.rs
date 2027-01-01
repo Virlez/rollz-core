@@ -25,6 +25,24 @@ struct Quota {
     blocked_until: Option<Instant>,
 }
 
+impl Quota {
+    fn blocked(&self, now: Instant) -> bool {
+        self.blocked_until.is_some_and(|t| t > now)
+    }
+    fn needs_check(&self, now: Instant, estimated: i64) -> bool {
+        self.remaining.is_none_or(|n| n < estimated)
+            || self
+                .checked_at
+                .is_none_or(|t| now.duration_since(t) >= QUOTA_INTERVAL)
+    }
+}
+fn estimated_bits(count: u32, sides: u32) -> i64 {
+    i64::from(count) * i64::from(u32::BITS - (sides - 1).leading_zeros())
+}
+fn response_limit(count: u32) -> usize {
+    count as usize * 12 + 16
+}
+
 /// One reusable native HTTP client; serializes requests and caches quota per client.
 pub struct RandomOrgClient {
     client: Client,
@@ -120,17 +138,14 @@ impl RandomOrgClient {
         // Hold the mutex across all network calls: one outstanding request only.
         let mut quota = self.quota.lock().await;
         let now = Instant::now();
-        if quota.blocked_until.is_some_and(|t| t > now) {
+        if quota.blocked(now) {
             return Err(RollError(
                 "RANDOM.ORG temporarily backed off after failure or exhausted quota".into(),
             ));
         }
         // Estimate quota conservatively using ceil(log2(sides)); refresh periodically.
-        let estimated = i64::from(count) * i64::from(u32::BITS - (sides - 1).leading_zeros());
-        let must_check = quota.remaining.is_none_or(|n| n < estimated)
-            || quota
-                .checked_at
-                .is_none_or(|t| now.duration_since(t) >= QUOTA_INTERVAL);
+        let estimated = estimated_bits(count, sides);
+        let must_check = quota.needs_check(now, estimated);
         let answer = async {
             if must_check {
                 let text = self
@@ -158,7 +173,7 @@ impl RandomOrgClient {
                         ("format", "plain".into()),
                         ("rnd", "new".into()),
                     ],
-                    count as usize * 12 + 16,
+                    response_limit(count),
                 )
                 .await?;
             let numbers = response
