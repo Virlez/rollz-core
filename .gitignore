@@ -4,3 +4,7 @@
 /test-results/
 
 /tests/generated-matrix.json
+
+/mutation-reports/
+/.stryker-tmp/
+/mutants.out/

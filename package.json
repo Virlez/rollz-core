@@ -25,6 +25,11 @@
   ],
   "scripts": {
     "build": "sh scripts/build-wasm.sh",
-    "test": "node tests/wasm-parity.mjs"
+    "test": "node tests/wasm-parity.mjs",
+    "test:mutation:js": "stryker run",
+    "test:mutation:browser": "stryker run stryker.browser.config.json"
+  },
+  "devDependencies": {
+    "@stryker-mutator/core": "10.3.0"
   }
 }
