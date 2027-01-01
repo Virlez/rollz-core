@@ -1,0 +1,54 @@
+name: Publish Rollz Core v0.1.0 from validated main
+on:
+  push:
+    branches: ['release/publish-v0.1.0']
+    paths: ['.github/workflows/publish-v0.1.0.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: release-rollz-core-v0.1.0
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_SHA: b08e51b713414e58c285ce266ce2f3eaf65dd008
+      RUN_ID: '53064276784'
+    steps:
+      - name: Verify source and CI artifact provenance
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" | jq -e --arg sha "$SOURCE_SHA" '.head_sha == $sha and .head_branch == "main" and .event == "push" and .name == "Validate Rollz Core" and .conclusion == "success"'
+      - uses: actions/download-artifact@v4
+        with:
+          name: rollz-core-wasm
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ github.token }}
+          path: release
+      - name: Verify exact installable package
+        run: |
+          set -euo pipefail
+          cd release
+          test -f rollz-core-0.1.0.tgz
+          tar -xOzf rollz-core-0.1.0.tgz package/package.json | jq -e '.name == "@rollz/core" and .version == "0.1.0"'
+          tar -tzf rollz-core-0.1.0.tgz | grep -Fx package/pkg/rollz_core_bg.wasm
+          mkdir consumer
+          cd consumer
+          npm init -y >/dev/null
+          npm install --ignore-scripts --no-audit --no-fund ../rollz-core-0.1.0.tgz
+          node --input-type=module -e 'import {parseRollRequest,evaluateTokens} from "@rollz/core"; const req=parseRollRequest("1d6+2"); const result=await evaluateTokens(req.formulas[0].tokens,{drawNumbers:async()=>[4]}); if(result.total!==6)process.exit(1);'
+          cd ..
+          sha256sum rollz-core-0.1.0.tgz > SHA256SUMS
+      - name: Publish immutable versioned release
+        run: |
+          set -euo pipefail
+          if gh release view v0.1.0 >/dev/null 2>&1; then
+            echo "v0.1.0 already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+          gh release create v0.1.0 release/rollz-core-0.1.0.tgz release/SHA256SUMS \
+            --target "$SOURCE_SHA" --title "Rollz Core v0.1.0" \
+            --notes "First shared Rust/WASM dice engine. Built from the validated main commit $SOURCE_SHA (CI run $RUN_ID). Includes the npm-compatible WASM tarball and SHA-256 checksum. Native Rust consumers can pin the v0.1.0 Git tag. GPL-3.0-only."
