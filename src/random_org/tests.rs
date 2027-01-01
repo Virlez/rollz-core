@@ -150,3 +150,117 @@ async fn concurrent_draws_share_one_quota_check() {
     drop(h);
     task.abort();
 }
+
+#[tokio::test]
+async fn body_limits_hold_with_and_without_content_length() {
+    let (endpoint, _, task) = server(vec![(200, "abcd"), (200, "abcde")]).await;
+    let client = RandomOrgClient::with_endpoint(&endpoint);
+    assert_eq!(client.get_text("/quota/", &[], 4).await.unwrap(), "abcd");
+    assert!(client
+        .get_text("/quota/", &[], 4)
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("size limit"));
+    task.abort();
+    // Transfer-Encoding chunked exposes no Content-Length. Enforce the cumulative cap.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move {
+        for second in ["2\r\ncd\r\n", "3\r\ncde\r\n"] {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0; 512];
+            let mut bytes = Vec::new();
+            while !bytes.ends_with(b"\r\n\r\n") {
+                let n = socket.read(&mut buf).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                bytes.extend_from_slice(&buf[..n]);
+            }
+            let message=format!("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\nab\r\n{second}0\r\n\r\n");
+            socket.write_all(message.as_bytes()).await.unwrap();
+        }
+    });
+    let client = RandomOrgClient::with_endpoint(&endpoint);
+    assert_eq!(client.get_text("/quota/", &[], 4).await.unwrap(), "abcd");
+    assert!(client
+        .get_text("/quota/", &[], 4)
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("size limit"));
+    task.await.unwrap();
+}
+#[tokio::test]
+async fn inclusive_integer_api_dimensions_and_zero_quota() {
+    let many: &'static str = Box::leak("1\n".repeat(10_000).into_boxed_str());
+    let (endpoint, history, task) = server(vec![(200, "0\n"), (200, many)]).await;
+    let client = RandomOrgClient::with_endpoint(&endpoint);
+    assert!(client.fetch_real(10_001, 6).await.is_err());
+    assert!(client.fetch_real(1, 1_000_000_001).await.is_err());
+    assert!(history.lock().unwrap().is_empty());
+    assert_eq!(
+        client.fetch_real(10_000, 1_000_000_000).await.unwrap(),
+        vec![1; 10_000]
+    );
+    assert_eq!(history.lock().unwrap().len(), 2);
+    task.abort();
+}
+#[test]
+fn exact_quota_time_and_estimation_boundaries() {
+    let now = Instant::now();
+    let older = now - QUOTA_INTERVAL;
+    let quota = Quota {
+        remaining: Some(6),
+        checked_at: Some(now),
+        blocked_until: Some(now),
+    };
+    assert!(!quota.blocked(now));
+    assert!(quota.blocked(now - Duration::from_millis(1)));
+    assert!(!quota.blocked(now + Duration::from_millis(1)));
+    assert!(!quota.needs_check(now, 6));
+    assert!(quota.needs_check(now, 7));
+    assert!(!quota.needs_check(now, 5));
+    let old = Quota {
+        remaining: Some(6),
+        checked_at: Some(older),
+        blocked_until: None,
+    };
+    assert!(old.needs_check(now, 3));
+    assert!(!old.needs_check(now - Duration::from_millis(1), 3));
+    assert!(Quota::default().needs_check(now, 0));
+    for (count, sides, expected) in [
+        (1, 1, 0),
+        (2, 6, 6),
+        (3, 4, 6),
+        (3, 8, 9),
+        (10_000, 1_000_000_000, 300_000),
+    ] {
+        assert_eq!(estimated_bits(count, sides), expected);
+    }
+    for (count, expected) in [(1, 28), (2, 40), (3, 52), (10_000, 120_016)] {
+        assert_eq!(response_limit(count), expected);
+    }
+}
+#[tokio::test]
+async fn quota_exactly_equal_to_estimated_cost_is_reused_and_then_refreshed() {
+    let (endpoint, history, task) = server(vec![
+        (200, "12\n"),
+        (200, "1\n2\n"),
+        (200, "3\n4\n"),
+        (200, "0\n"),
+        (200, "5\n6\n"),
+    ])
+    .await;
+    let client = RandomOrgClient::with_endpoint(&endpoint);
+    for expected in [vec![1, 2], vec![3, 4], vec![5, 6]] {
+        assert_eq!(client.fetch_real(2, 6).await.unwrap(), expected);
+    }
+    let calls = history.lock().unwrap();
+    assert_eq!(calls.len(), 5);
+    assert!(calls[0].contains("quota"));
+    assert!(calls[3].contains("quota"));
+    drop(calls);
+    task.abort();
+}

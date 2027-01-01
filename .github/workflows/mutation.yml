@@ -1,0 +1,107 @@
+name: Mutation testing
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: rollz-mutation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    name: Native Rust shard ${{ matrix.shard }}/4
+    timeout-minutes: 35
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Matrix from pinned PWA (offline fixtures during tests)
+        run: |
+          git clone https://github.com/Virlez/rollz.git /tmp/rollz-reference
+          git -C /tmp/rollz-reference checkout aa3071a3a71f85a922eb43984670eabe24a3d211
+          node tests/generate-matrix.mjs /tmp/rollz-reference
+          echo "ROLLZ_MATRIX=$GITHUB_WORKSPACE/tests/generated-matrix.json" >> "$GITHUB_ENV"
+      - name: Install pinned cargo-mutants
+        run: cargo install --locked cargo-mutants --version 27.1.0
+      - name: Exhaustive native shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          mkdir -p mutation-reports/native
+          cargo mutants --shard "$SHARD/4" --list --json > mutation-reports/native/enumerated.json
+          expected=$(python -c 'import json;print(len(json.load(open("mutation-reports/native/enumerated.json"))))')
+          status=0
+          cargo mutants --shard "$SHARD/4" --jobs 2 --timeout 15 --build-timeout 240 --cargo-arg=--locked --output mutation-reports/native || status=$?
+          # 2/3 are survived mutants/test timeouts; the JSON gate evaluates them.
+          case "$status" in 0|2|3) ;; *) exit "$status" ;; esac
+          python scripts/mutation_gate.py native mutation-reports/native/mutants.out/outcomes.json --expected "$expected" --minimum 95 --output mutation-reports/native/summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutation-native-${{ matrix.shard }}
+          path: mutation-reports/native
+          if-no-files-found: warn
+  wasm-and-js:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    name: WASM ABI and JavaScript mutation testing
+    timeout-minutes: 40
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Tools and pinned matrix
+        run: |
+          git clone https://github.com/Virlez/rollz.git /tmp/rollz-reference
+          git -C /tmp/rollz-reference checkout aa3071a3a71f85a922eb43984670eabe24a3d211
+          node tests/generate-matrix.mjs /tmp/rollz-reference
+          echo "ROLLZ_MATRIX=$GITHUB_WORKSPACE/tests/generated-matrix.json" >> "$GITHUB_ENV"
+          rustup target add wasm32-unknown-unknown
+          cargo install --locked cargo-mutants --version 27.1.0
+          cargo install --locked wasm-bindgen-cli --version 0.2.132
+          npm ci --ignore-scripts --no-audit --no-fund
+          python -m pip install playwright==1.62.0
+          python -m playwright install --with-deps chromium
+          python -m unittest discover -s tests -p test_mutation_gate.py
+          npm run build
+      - name: WASM-only Rust mutation campaign
+        run: |
+          result=0
+          python scripts/mutate-wasm.py || result=$?
+          case "$result" in 0|2) ;; *) exit "$result" ;; esac
+          expected=$(python -c 'import json; print(len(json.load(open("mutation-reports/wasm/mutants.json"))))')
+          python scripts/mutation_gate.py wasm mutation-reports/wasm/outcomes.json --expected "$expected" --minimum 100 --output mutation-reports/wasm/summary.json
+      - name: JavaScript adapter and Node entrypoint
+        if: success() || failure()
+        run: |
+          npm run test:mutation:js
+          python scripts/mutation_gate.py js mutation-reports/javascript/mutation.json --minimum 95 --output mutation-reports/javascript/summary.json
+      - name: Chromium loader generated and seeded mutations
+        if: success() || failure()
+        run: |
+          npm run test:mutation:browser
+          python scripts/mutation_gate.py browser mutation-reports/browser/mutation.json --minimum 95 --output mutation-reports/browser/summary.json
+          python scripts/mutate-entrypoints.py
+          python scripts/mutation_gate.py entrypoints mutation-reports/entrypoints/outcomes.json --expected 4 --minimum 100 --output mutation-reports/entrypoints/summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutation-wasm-and-js
+          path: mutation-reports
+          if-no-files-found: warn

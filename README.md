@@ -91,3 +91,7 @@ The Chromium suite loads the real browser WASM adapter, comparing full results a
 - Core only: the PWA's UI, favorites, client history, localization, and Discord publishing stay owned by the consumers.
 - Native RANDOM.ORG transport is available via an optional feature; JS implements the existing online/fallback policy. Consumers still choose the provider policy.
 - The original PWA, Discord deployment, and Nexus application are untouched. Integrate with each in its own reviewed PR and run its UI/API regressions before release.
+
+## Mutation testing
+
+[Mutation testing: scope, results, surviving mutants and reproduction](docs/MUTATION-TESTING.md). The ready-PR mutation workflow runs exhaustive candidate campaigns with cargo-mutants and StrykerJS, real WASM execution, and explicit Chromium loader fault injection. Full reports are uploaded as artifacts without skipping unexplained survivors.

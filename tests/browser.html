@@ -1,11 +1,14 @@
 <!doctype html><meta charset="utf-8"><title>Rollz Core WebAssembly parity</title><p id="status">running</p>
 <script type="module">
-import * as core from '../js/browser.mjs';
 import {runParity} from './wasm-suite.mjs';
+import {runApiContract} from './api-contract.mjs';
 try {
+ const core=await import('../js/browser.mjs');
+ const raw=await import('../pkg/rollz_core.js');
  const fixtures=await (await fetch('./reference.json')).json();
  if(new URLSearchParams(location.search).has("matrix")) {const r=await fetch("./generated-matrix.json");if(!r.ok)throw Error("Missing generated matrix");fixtures.push(...await r.json());}
  const count=await runParity(core,fixtures);
+ await runApiContract(core,raw);
  document.querySelector('#status').textContent=`PASS ${count} PWA cases and fallback`;
 } catch(e) { document.querySelector('#status').textContent=`FAIL ${e.stack||e}`; }
 </script>

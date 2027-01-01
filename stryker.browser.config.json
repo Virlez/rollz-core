@@ -1,0 +1,36 @@
+{
+  "mutate": [
+    "js/browser.mjs"
+  ],
+  "testRunner": "command",
+  "commandRunner": {
+    "command": "python tests/chromium.py"
+  },
+  "coverageAnalysis": "off",
+  "concurrency": 1,
+  "timeoutMS": 20000,
+  "timeoutFactor": 2,
+  "reporters": [
+    "clear-text",
+    "json",
+    "html"
+  ],
+  "jsonReporter": {
+    "fileName": "mutation-reports/browser/mutation.json"
+  },
+  "htmlReporter": {
+    "fileName": "mutation-reports/browser/mutation.html"
+  },
+  "thresholds": {
+    "high": 90,
+    "low": 80,
+    "break": null
+  },
+  "ignorePatterns": [
+    "mutation-reports",
+    "target",
+    ".stryker-tmp/**"
+  ],
+  "tempDirName": ".stryker-tmp/browser",
+  "disableTypeChecks": false
+}
