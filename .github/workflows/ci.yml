@@ -1,0 +1,57 @@
+name: Validate Rollz Core
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: rollz-core-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Generate pinned PWA differential matrix
+        run: |
+          git clone https://github.com/Virlez/rollz.git /tmp/rollz-reference
+          git -C /tmp/rollz-reference checkout aa3071a3a71f85a922eb43984670eabe24a3d211
+          node tests/generate-matrix.mjs /tmp/rollz-reference
+          echo "ROLLZ_MATRIX=tests/generated-matrix.json" >> "$GITHUB_ENV"
+      - name: Native checks
+        run: |
+          rustup component add rustfmt clippy
+          rustup target add wasm32-unknown-unknown
+          cargo fmt --all -- --check
+          cargo test --locked
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked --features random-org
+          cargo clippy --locked --all-targets --features random-org -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
+      - name: Build WebAssembly
+        run: |
+          cargo install --locked wasm-bindgen-cli --version 0.2.132
+          npm run build
+      - name: Node parity
+        run: npm test
+      - name: Chromium parity
+        run: |
+          python -m pip install playwright==1.62.0
+          python -m playwright install --with-deps chromium
+          python tests/chromium.py
+      - name: Discord compatibility
+        run: sh scripts/check-discord-compat.sh
+      - name: Pack validated WebAssembly package
+        run: npm pack --pack-destination /tmp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rollz-core-wasm
+          path: /tmp/rollz-core-*.tgz
+          if-no-files-found: error
